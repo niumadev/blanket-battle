@@ -1,0 +1,16 @@
+import { mkdirSync } from 'node:fs'
+mkdirSync('artifacts', { recursive: true })
+import { chromium } from 'playwright'
+const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--no-sandbox'] })
+const p = await browser.newPage()
+p.on('console', (m) => console.log(m.text().slice(0, 230)))
+p.on('pageerror', console.error)
+await p.setViewportSize({ width: 1366, height: 850 })
+await p.goto(process.env.URL || 'http://localhost:5173', { timeout: 90000 })
+await p.evaluate(() => document.fonts.ready)
+await p.waitForTimeout(550)
+await p.screenshot({ path: 'artifacts/desktop.png' })
+await p.setViewportSize({ width: 390, height: 844 })
+await p.waitForTimeout(550)
+await p.screenshot({ path: 'artifacts/mobile.png' })
+await browser.close()

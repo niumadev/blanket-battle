@@ -1,0 +1,150 @@
+import { chromium } from 'playwright'
+import { strict as assert } from 'node:assert'
+import { mkdirSync } from 'node:fs'
+mkdirSync('artifacts', { recursive: true })
+const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-webgl'] })
+const base = process.env.URL || 'http://localhost:5173/'
+const errors = []
+const player = async (url) => {
+  const p = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    permissions: ['clipboard-read', 'clipboard-write'],
+  })
+  p.on('pageerror', (e) => errors.push(e.message))
+  p.on('websocket', (ws) => ws.on('socketerror', (e) => errors.push(String(e))))
+  p.setDefaultTimeout(18000)
+  await p.goto(url, { waitUntil: 'networkidle' })
+  await p.evaluate(() => document.fonts.ready)
+  return p
+}
+const shot = (p, name) => p.screenshot({ path: 'artifacts/net-' + name + '.png' })
+const state = (p, name) => p.locator('body[data-screen="' + name + '"]').waitFor({ state: 'attached' })
+const waitFor = (p, selector, part) => p.locator(selector).filter({ hasText: part }).waitFor()
+const click = (p, selector) => p.locator(selector).tap()
+const start = async (a, b) => {
+  await click(a, '#resume')
+  await waitFor(b, '#vote', /好友/)
+  await click(b, '#resume')
+  await Promise.all([a, b].map((p) => state(p, 'match')))
+  await shot(b, 'countdown')
+  await Promise.all([a, b].map((p) => p.locator('#countdown').waitFor({ state: 'hidden' })))
+}
+try {
+  const host = await player(base)
+  await shot(host, 'home')
+  await click(host, '#outfit')
+  await host.locator('#outfit[aria-pressed="true"]').waitFor()
+  await click(host, '#online')
+  await host.locator('#link').waitFor()
+  const url = await host.inputValue('#link')
+  assert.ok(url.includes('#room='))
+  await click(host, '#resume')
+  if (await host.evaluate(() => window.isSecureContext))
+    assert.equal(await host.evaluate(() => navigator.clipboard.readText()), url)
+  await shot(host, 'invite')
+  const guest = await player(url)
+  await Promise.all([host, guest].map((p) => waitFor(p, '#heading', '到齐')))
+  assert.ok(await host.isDisabled('#resume'))
+  await click(guest, '#pick0')
+  await waitFor(host, '#choiceHint', '右边的撸妹')
+  await waitFor(guest, '#choiceHint', '左边的噜噜')
+  await shot(host, 'ready')
+  await click(host, '#resume')
+  await waitFor(guest, '#vote', '好友已准备好')
+  await click(guest, '#pick1')
+  await waitFor(host, '#resume', '同意互换')
+  await shot(host, 'offer')
+  await click(host, '#keep')
+  await waitFor(guest, '#resume', '我准备好了')
+  await waitFor(host, '#resume', '我准备好了')
+  const a = guest,
+    b = host // left and right, independent of connection ownership
+  await start(a, b)
+  await waitFor(b, '#p1 header', '我 · 撸妹')
+  await waitFor(a, '#p0 header', '我 · 噜噜')
+  await waitFor(b, '#hint', '向右')
+  if (process.env.EXPECT_MODE) {
+    const mode = process.env.EXPECT_MODE
+    for (const page of [a, b]) await waitFor(page, '#latency[data-mode="' + mode + '"]', 'ms')
+  }
+  console.log('network', await a.textContent('#latency'), await b.textContent('#latency'))
+  await shot(b, 'guest')
+  await click(b, '#info')
+  await Promise.all([a, b].map((p) => state(p, 'pause')))
+  assert.ok(await a.locator('#resume').isHidden())
+  const paused = await a.textContent('#clock')
+  await a.waitForTimeout(1150)
+  assert.equal(await b.textContent('#clock'), paused)
+  await click(b, '#resume')
+  await Promise.all([a, b].map((p) => state(p, 'match')))
+  await click(b, '#wrap')
+  await waitFor(a, '#wrap', '推下床')
+  await click(a, '#wrap')
+  await waitFor(b, '#events div', '弹飞')
+  await shot(a, 'push')
+  await b.waitForTimeout(2900)
+  console.log('paired, countdown, guest controls, pause and push OK')
+  const pull = async (p, x, end) => {
+    await p.mouse.move(x, 440)
+    await p.mouse.down()
+    await p.mouse.move(end, 440)
+    await p.mouse.up()
+  }
+  await pull(a, 190, 35)
+  await Promise.all([a, b].map((p) => waitFor(p, '#p1 header span', '冷')))
+  const cdp = await b.context().newCDPSession(b)
+  const touch = (type, x) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 425 }] })
+  const yank = async () => {
+    await touch('touchStart', 110)
+    await touch('touchMove', 345)
+    await touch('touchEnd')
+  }
+  await yank()
+  await b.waitForTimeout(850)
+  await yank()
+  await Promise.all([a, b].map((p) => waitFor(p, '#p0 header span', '冷')))
+  await shot(b, 'pull')
+  for (let i = 0; i < 20 && (await b.getAttribute('body', 'data-screen')) === 'match'; i++) {
+    await b.waitForTimeout(2100)
+    if ((await b.getAttribute('body', 'data-screen')) === 'match') await yank()
+  }
+  await Promise.all([a, b].map((p) => state(p, 'end')))
+  assert.equal(await a.textContent('table'), await b.textContent('table'))
+  assert.match(await a.textContent('#heading'), /好友赢了/)
+  assert.match(await b.textContent('#heading'), /你赢了/)
+  await shot(b, 'win')
+  console.log('synchronized result', await a.textContent('table'))
+  await click(guest, '#pick1')
+  await waitFor(host, '#resume', '同意互换')
+  await click(host, '#resume')
+  await waitFor(guest, '#choiceHint', '右边的撸妹')
+  await waitFor(host, '#choiceHint', '左边的噜噜')
+  await start(b, a)
+  await waitFor(host, '#p0 header', '我 · 噜噜')
+  await waitFor(guest, '#p1 header', '我 · 撸妹')
+  assert.equal(await a.textContent('#clock span'), '50')
+  assert.equal(await b.textContent('#clock span'), '50')
+  await a.mouse.move(268, 318)
+  await a.mouse.down()
+  await a.waitForTimeout(1800)
+  assert.doesNotMatch(await b.textContent('#cue'), /贴贴/)
+  await b.mouse.move(115, 310)
+  await b.mouse.down()
+  await Promise.all([a, b].map((p) => waitFor(p, '#cue', '贴贴')))
+  await a.mouse.up()
+  await b.mouse.up()
+  await click(a, '#info')
+  await state(a, 'pause')
+  await click(a, '#exit')
+  await state(a, 'home')
+  await waitFor(b, '#detail', '离开')
+  await click(b, '#exit')
+  await click(b, '#go')
+  await waitFor(b, '#p1 header', 'AI')
+  assert.deepEqual(errors, [])
+  console.log('rematch, joint cuddle, exit and return to solo passed')
+} finally {
+  await browser.close()
+}

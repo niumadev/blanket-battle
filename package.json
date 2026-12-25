@@ -1,0 +1,37 @@
+{
+  "name": "blanket-battle",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "start": "tsx server/start.ts",
+    "bake": "node tests/bake.mjs",
+    "check": "npm test && npm run build",
+    "test": "tsx tests/match.ts && tsx tests/rooms.ts",
+    "test:browser": "node tests/play.mjs",
+    "test:online": "node tests/online.mjs",
+    "test:network": "node tests/network.mjs",
+    "test:webgl": "node tests/mobile-three.mjs",
+    "test:three": "node tests/three.mjs",
+    "test:latency": "node tests/latency.mjs"
+  },
+  "dependencies": {
+    "@fontsource/noto-sans-sc": "^5.3.2",
+    "@fontsource/zcool-kuaile": "^5.3.1",
+    "sirv": "^3.0.2",
+    "three": "^0.180.0",
+    "tsx": "^4.23.16",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/three": "^0.180.0",
+    "@types/ws": "^8.18.2",
+    "playwright": "^1.60.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.2"
+  }
+}
